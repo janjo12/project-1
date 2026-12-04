@@ -1,5 +1,6 @@
 import type { SceneFrameStore } from "@/game/state/sceneFrameStore";
 import type { SupportEffectStore } from "@/game/state/supportEffectStore";
+import type { CombatActionTarget } from "@/components/Dungeon/CombatActionPopover";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Animated, Platform, StyleSheet, Text, View } from "react-native";
 
@@ -23,8 +24,9 @@ type GameViewPanelProps = {
   sceneFrameStore?: SceneFrameStore;
   floorLayer?: ReactNode;
   enemyHealthLossAmount?: number;
+  /** A turn count shows the limited objective; null shows the unlimited objective. */
   hardTurnCounter?: number | null;
-  showStairsObjective?: boolean;
+  isMultiplayerGhost?: boolean;
   showMoveHints?: boolean;
   showAttackHints?: boolean;
   showGetHint?: boolean;
@@ -41,8 +43,10 @@ type GameViewPanelProps = {
   playerHealthLossAmount?: number;
   disabled?: boolean;
   onActorPress?: (actor: RoomSceneActor, source?: ScreenPoint) => void;
+  onCombatActionPress?: (target: CombatActionTarget, charged: boolean) => void;
+  canChargeActions?: boolean;
+  supportIcon?: string;
   onDoorwayPress?: (position: Exclude<ScenePosition, "center">) => void;
-  onPlayerPress?: () => void;
   roomId?: string;
   reducedMotion?: boolean;
   pauseAnimations?: boolean;
@@ -64,7 +68,7 @@ export const GameViewPanel = memo(function GameViewPanel({
   sceneFrameStore,
   enemyHealthLossAmount = 0,
   hardTurnCounter = null,
-  showStairsObjective = false,
+  isMultiplayerGhost = false,
   showMoveHints = false,
   showAttackHints = false,
   showGetHint = false,
@@ -81,8 +85,10 @@ export const GameViewPanel = memo(function GameViewPanel({
   playerHealthLossAmount = 0,
   disabled = false,
   onActorPress,
+  onCombatActionPress,
+  canChargeActions = false,
+  supportIcon,
   onDoorwayPress,
-  onPlayerPress,
   roomId,
   reducedMotion,
   pauseAnimations = false,
@@ -107,28 +113,26 @@ export const GameViewPanel = memo(function GameViewPanel({
   return (
     <Animated.View style={[styles.panel, { opacity: panelOpacity }]}>
       <View style={[styles.sceneBox, Platform.OS === "web" && styles.webSceneBox]} onLayout={event => setSceneBoxHeight(event.nativeEvent.layout.height)}>
-        <View testID="game-scene-content" style={[styles.sceneContent, waitingForPlayers ? styles.waitingScene : undefined, { gap: showStairsObjective || hardTurnCounter !== null ? 12 : 8 }]}>
-        {showStairsObjective || hardTurnCounter !== null ? (
-          <Text
-            accessibilityLabel={showStairsObjective ? "Party objective" : "Level objective"}
-            adjustsFontSizeToFit
-            minimumFontScale={0.72}
-            numberOfLines={1}
-            style={styles.turnCounter}
-            testID="hard-turn-counter"
-          >
-            {showStairsObjective
-              ? "Help your party reach the stairs"
-              : hardTurnCounter !== null
-                ? `Reach the Stairs in ${hardTurnCounter} ${hardTurnCounter === 1 ? "turn" : "turns"}`
-                : "Find the Stairs to Reach the Next Level"}
-          </Text>
-        ) : null}
+        <View testID="game-scene-content" style={[styles.sceneContent, waitingForPlayers ? styles.waitingScene : undefined, { gap: 12 }]}>
+        <Text
+          accessibilityLabel={isMultiplayerGhost ? "Party objective" : "Level objective"}
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+          numberOfLines={1}
+          style={styles.turnCounter}
+          testID={hardTurnCounter !== null && !isMultiplayerGhost ? "hard-turn-counter" : "stairs-objective"}
+        >
+          {isMultiplayerGhost
+            ? "Help your party reach the stairs"
+            : hardTurnCounter !== null
+              ? `Find the stairs within ${hardTurnCounter} ${hardTurnCounter === 1 ? "turn" : "turns"}`
+              : "Find the stairs to reach the next level"}
+        </Text>
 
         <RoomScene
           actors={visibleActors}
           roomId={roomId}
-          maxHeight={sceneBoxHeight ? Math.max(0, sceneBoxHeight - (showStairsObjective || hardTurnCounter !== null ? 30 : 0)) : undefined}
+          maxHeight={sceneBoxHeight ? Math.max(0, sceneBoxHeight - 30) : undefined}
           reducedMotion={reducedMotion}
           animationsPaused={pauseAnimations}
           floorLayer={floorLayer}
@@ -147,13 +151,15 @@ export const GameViewPanel = memo(function GameViewPanel({
           canPassBlockedDoorways={canPassBlockedDoorways}
           disabled={disabled}
           onActorPress={onActorPress}
+          onCombatActionPress={onCombatActionPress}
+          canChargeActions={canChargeActions}
+          supportIcon={supportIcon}
           onDoorwayPress={onDoorwayPress}
           showMoveHints={showMoveHints}
           showAttackHints={showAttackHints}
           showGetHint={showGetHint}
           completedTutorialHints={completedTutorialHints}
           supportEffectStore={supportEffectStore}
-          onPlayerPress={onPlayerPress}
         />
         </View>
         {waitingForPlayers ? (

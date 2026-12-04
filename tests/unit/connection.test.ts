@@ -27,7 +27,11 @@ jest.mock("react-native-webrtc", () => {
     localDescription: any;
     channel = new Channel();
     listeners: Record<string, Function[]> = {};
-    constructor() { Peer.instances.push(this); }
+    configuration: unknown;
+    constructor(configuration?: unknown) {
+      this.configuration = configuration;
+      Peer.instances.push(this);
+    }
     addEventListener(type: string, fn: Function) { (this.listeners[type] ??= []).push(fn); }
     removeEventListener(type: string, fn: Function) { this.listeners[type] = this.listeners[type]?.filter(f => f !== fn); }
     createDataChannel() { return this.channel; }
@@ -74,6 +78,7 @@ beforeEach(() => {
 test("exports complete offer and answer text and applies the answer to its host peer", async () => {
   const host = await createHostConnection();
   const client = await createClientConnection(host.offerText);
+  expect(peers().map(peer => peer.configuration)).toEqual([{ iceServers: [] }, { iceServers: [] }]);
   expect(JSON.parse(host.offerText)).toEqual({ type: "offer", sdp: "offer-with-candidates" });
   expect(JSON.parse(client.answerText).type).toBe("answer");
   await acceptAnswer(host.pc, client.answerText);
@@ -91,6 +96,7 @@ test("rejects malformed signaling and messages and sending before open", async (
   expect(() => parseMessage(JSON.stringify({ type: "SUBMIT_ACTION", turn: -1, action: { type: "SUPPORT" } }))).toThrow("Invalid game message");
   expect(() => parseMessage(JSON.stringify({ type: "SUBMIT_ACTION", turn: 0, action: { type: "DEFEND" } }))).toThrow("Invalid game message");
   expect(parseMessage(JSON.stringify({ type: "SUBMIT_ACTION", turn: 0, action: { type: "PASS" } }))).toMatchObject({ action: { type: "PASS" } });
+  expect(parseMessage(JSON.stringify({ type: "SUBMIT_ACTION", turn: 0, action: { type: "USE_ITEM" } }))).toMatchObject({ action: { type: "USE_ITEM" } });
   const host = await createHostConnection();
   expect(() => sendMessage(host.channel, { type: "SUBMIT_ACTION", turn: 0, action: { type: "SUPPORT" } })).toThrow("not open");
 });

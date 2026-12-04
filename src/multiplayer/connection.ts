@@ -31,9 +31,9 @@ export type ConnectionOptions = {
   onError?: (error: Error) => void;
 };
 
-// STUN discovers addresses; it does not host the game or exchange offers/answers.
+// Same-Wi-Fi play uses local ICE candidates and exchanges SDP in the lobby.
 const defaultConfiguration: Configuration = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  iceServers: [],
 };
 export function createPeerConnection(configuration = defaultConfiguration) {
   return new RTCPeerConnection(configuration);

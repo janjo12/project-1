@@ -17,7 +17,7 @@ for (const viewport of [
     await openFreshApp(page);
     await startTestGame(page);
 
-    await expect(page.getByTestId("hard-turn-counter")).toBeVisible();
+    await expect(page.getByLabel("Level objective", { exact: true })).toBeVisible();
     const showsMap = viewport.height >= 500 && viewport.width <= 430;
     if (showsMap) await expect(page.getByTestId("tutorial-you-are-here")).toBeVisible();
     await expect(page.getByTestId("tutorial-move").first()).toBeVisible();

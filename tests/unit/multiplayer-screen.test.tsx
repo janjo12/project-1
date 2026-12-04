@@ -32,7 +32,6 @@ test("an ended multiplayer run shows Game Over and leaves no frozen gameplay con
     busy: false,
     connected: true,
     submitted: null,
-    charged: false,
     seconds: 0,
     disconnected: false,
     player,
@@ -49,7 +48,6 @@ test("an ended multiplayer run shows Game Over and leaves no frozen gameplay con
     accept: jest.fn(),
     cancelInvitation: jest.fn(),
     leave: jest.fn(),
-    toggleCharge: jest.fn(),
     playerOptions: player.gameplayOptions ?? { ...DEFAULT_GAME_SETTINGS, difficulty: "normal" },
     setPlayerOptions: jest.fn(),
   });

@@ -8,7 +8,7 @@ const actionableMessages = [
   "Connect at least one other device first.",
 ];
 
-export function describeMultiplayerFailure(error: unknown): string {
+export function describeMultiplayerFailure(error: unknown, isHost = false): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (!message) return UNKNOWN_FAILURE;
 
@@ -17,11 +17,17 @@ export function describeMultiplayerFailure(error: unknown): string {
     return "We couldn't find that room. Check the code and try again.";
   }
   if (/room is closed|room.*closed|player has left|player is no longer in the room/i.test(message)) {
-    return "This room is no longer available. Ask the host to create a new room.";
+    return isHost
+      ? "This room is no longer available. Create a new room to continue."
+      : "This room is no longer available. Ask the host to create a new room.";
   }
   if (/room is full|room at capacity/i.test(message)) return "This room is full. Ask the host to try again later.";
   if (/already submitted|already.*action/i.test(message)) return "Your move is already in. Wait for the round to finish.";
-  if (/already started|options are locked/i.test(message)) return "This game has already started. Ask the host to create a new room.";
+  if (/already started|options are locked/i.test(message)) {
+    return isHost
+      ? "This game has already started. Create a new room to change its options."
+      : "This game has already started. Ask the host to create a new room.";
+  }
   if (/wait for every player.*(options|press Start)|every player.*ready/i.test(message)) {
     return "Ask everyone to finish choosing their options and press Start.";
   }
@@ -49,8 +55,8 @@ export function describeMultiplayerFailure(error: unknown): string {
   return UNKNOWN_FAILURE;
 }
 
-export function describeRoomOperationFailure(error: unknown, operation: string): string {
-  const detail = describeMultiplayerFailure(error);
+export function describeRoomOperationFailure(error: unknown, operation: string, isHost = false): string {
+  const detail = describeMultiplayerFailure(error, isHost);
   if (detail !== UNKNOWN_FAILURE) return detail;
   if (operation === "join_room") return "Couldn't join that room. Check the room code and try again.";
   if (operation === "host_room") return "Couldn't create a room right now. Please try again.";

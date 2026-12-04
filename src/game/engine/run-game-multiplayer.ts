@@ -49,7 +49,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [submitted, setSubmitted] = useState<number | null>(null);
-  const [charged, setCharged] = useState(false);
   const [microgameScore, setMicrogameScore] = useState<number | null>(null);
   const [disconnected, setDisconnected] = useState(false);
   const [foreground, setForeground] = useState(true);
@@ -65,7 +64,7 @@ export function useRunMultiplayerGame(settings: GameSettings) {
   }, [playerId, role]);
   function receive(next: MultiplayerState) {
     if (!mounted.current) return;
-    setState(next); setCharged(false); setSubmitted(null);
+    setState(next); setSubmitted(null);
   }
   useEffect(() => {
     mounted.current = true;
@@ -198,7 +197,7 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     if (!state || state.ended || disconnected || submitted === state.turn) return;
     setSubmitted(state.turn); setError("");
     try {
-      const complete = { ...action, charged, ...(microgameScore === null ? {} : { microgameScore }) };
+      const complete = { ...action, charged: action.charged ?? false, ...(microgameScore === null ? {} : { microgameScore }) };
       if (host.current) {
         if (!host.current.submitHostAction(state.turn, complete)) setSubmitted(null);
       } else client.current!.send({ type: "SUBMIT_ACTION", turn: state.turn, action: complete });
@@ -222,7 +221,7 @@ export function useRunMultiplayerGame(settings: GameSettings) {
   }
   return {
     role, playerId, state, outgoing, incoming, setIncoming, pendingId, ready, prepared, readyPlayers: prepared, playerReady,
-    lobbyPlayers, botIds, error, busy, connected, submitted, charged, disconnected,
+    lobbyPlayers, botIds, error, busy, connected, submitted, disconnected,
     player: view.player, map: view.map, snapshot: view.snapshot, hostGame, start, submit, removePlayer,
     playerOptions: view.player?.gameplayOptions ?? localPlayerOptions,
     setPlayerOptions, markReady,
@@ -233,6 +232,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     join: () => run(join),
     accept: () => run(accept),
     cancelInvitation: () => removePlayer(pendingId),
-    toggleCharge: () => setCharged(value => !value), microgameScore, setMicrogameScore,
+    microgameScore, setMicrogameScore,
   };
 }

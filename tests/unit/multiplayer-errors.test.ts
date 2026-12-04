@@ -37,4 +37,14 @@ describe("multiplayer failure guidance", () => {
     expect(describeMultiplayerFailure(new Error("Wait for every player channel to open before starting.")))
       .toBe("Wait for everyone to connect, then try again.");
   });
+
+  it("asks only guests to ask the host to create a new room", () => {
+    const closedRoom = new Error("Room is closed.");
+    const startedGame = new Error("This game has already started.");
+
+    expect(describeMultiplayerFailure(closedRoom, false)).toContain("Ask the host to create a new room");
+    expect(describeMultiplayerFailure(startedGame, false)).toContain("Ask the host to create a new room");
+    expect(describeMultiplayerFailure(closedRoom, true)).not.toContain("Ask the host");
+    expect(describeMultiplayerFailure(startedGame, true)).not.toContain("Ask the host");
+  });
 });

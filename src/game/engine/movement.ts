@@ -8,7 +8,6 @@ export function resolveRoomMovement({
   canUseKey,
   direction,
   isThief,
-  isCharged = false,
   map,
   revealAdjacent,
   roomId,
@@ -16,7 +15,6 @@ export function resolveRoomMovement({
   canUseKey: boolean;
   direction: Direction;
   isThief: boolean;
-  isCharged?: boolean;
   map: DungeonMap;
   revealAdjacent: boolean;
   roomId: string;
@@ -32,13 +30,10 @@ export function resolveRoomMovement({
 
   const openedLock = boundary === "locked";
   if (openedLock && !isThief && !canUseKey) return null;
-  const thiefNeedsSeparateMove = openedLock && isThief && !canUseKey && !isCharged;
-
   const unlockedMap = openedLock ? unlockDoor(map, roomId, direction) : map;
-
-  const destinationId = thiefNeedsSeparateMove ? roomId : nextRoomId;
+  const destinationId = nextRoomId;
   const destination = getRoom(unlockedMap, destinationId);
-  const movedMap = thiefNeedsSeparateMove ? unlockedMap : moveCurrentPosition(unlockedMap, destinationId);
+  const movedMap = moveCurrentPosition(unlockedMap, destinationId);
   const positionedMap = {
     ...movedMap,
     rooms: movedMap.rooms.map((row) => row.map((candidate) => ({
@@ -52,6 +47,6 @@ export function resolveRoomMovement({
     nextRoomId: destinationId,
     openedLock,
     usedKey: openedLock && canUseKey && !isThief,
-    startingPosition: !thiefNeedsSeparateMove && hasRoomStairs(destination) ? getGridPosition(destinationId) : null,
+    startingPosition: hasRoomStairs(destination) ? getGridPosition(destinationId) : null,
   };
 }

@@ -46,6 +46,7 @@ test("a hard-mode host sees the multiplayer turn timer and the stairs counter fi
     expect(objectiveFits).toBe(true);
 
     await page.getByRole("button", { name: /host · Support/ }).click();
+    await page.getByRole("button", { name: "Support", exact: true }).click();
     await expect(timer).toBeVisible();
     const timerValue = page.getByRole("progressbar", { name: "Turn timer" });
     const valueWhileWaiting = await timerValue.getAttribute("aria-valuenow");

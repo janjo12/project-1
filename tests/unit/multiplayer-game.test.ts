@@ -114,6 +114,29 @@ test("charged movement refunds energy and still consumes the shared turn", () =>
   expect(next.turnsLeft).toBe(11);
 });
 
+test("a Thief unlocks and enters a locked room in one multiplayer turn without spending Energy", () => {
+  const state = initial();
+  const player = state.players.host;
+  player.classId = "thief";
+  const direction = (["north", "east", "south", "west"] as Direction[])
+    .find(value => getConnectedRoomId(state.map, player.roomId, value));
+  expect(direction).toBeDefined();
+  const destinationId = getConnectedRoomId(state.map, player.roomId, direction!)!;
+  const room = getRoom(state.map, player.roomId)!;
+  const destination = getRoom(state.map, destinationId)!;
+  const opposite: Record<Direction, Direction> = { north: "south", east: "west", south: "north", west: "east" };
+  room[direction!] = "locked";
+  destination[opposite[direction!]] = "locked";
+  const energy = player.energy;
+
+  const next = resolveMultiplayerTurn(state, new Map([["host", { type: "MOVE", target: direction }]]));
+
+  expect(next.players.host.roomId).toBe(destinationId);
+  expect(next.players.host.energy).toBe(energy);
+  expect(getRoom(next.map, room.id)![direction!]).toBe("open");
+  expect(next.turn).toBe(state.turn + 1);
+});
+
 test("multiplayer chests reveal loot when the matching slot is occupied and the next click swaps it", () => {
   const state = initial();
   const room = getRoom(state.map, state.players.host.roomId)!;

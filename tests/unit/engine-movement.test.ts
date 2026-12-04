@@ -17,7 +17,7 @@ describe("documented movement rules", () => {
   it.each([
     ["open", false, false, "A2"],
     ["locked", true, false, "A2"],
-    ["locked", false, true, "A1"],
+    ["locked", false, true, "A2"],
     ["guarded", true, true, null],
     ["wall", true, true, null],
     ["locked", false, false, null],
@@ -36,15 +36,13 @@ describe("documented movement rules", () => {
     expect(map.rooms[0][0].isCurrentPosition).toBe(true);
   });
 
-  it("lets a Thief open a lock in place unless the action is charged", () => {
+  it("lets a Thief unlock a door and move through it without a key or charge", () => {
     const map = makeMap("locked");
     const opened = resolveRoomMovement({ map, roomId: "A1", direction: "east", canUseKey: false, isThief: true, revealAdjacent: false });
-    expect(opened?.roomId).toBe("A1");
+    expect(opened?.roomId).toBe("A2");
     expect(opened?.usedKey).toBe(false);
     expect(opened?.map.rooms[0][0].east).toBe("open");
-    expect(opened?.map.rooms[0][0].isCurrentPosition).toBe(true);
-    const chargedMove = resolveRoomMovement({ map, roomId: "A1", direction: "east", canUseKey: false, isThief: true, isCharged: true, revealAdjacent: false });
-    expect(chargedMove?.roomId).toBe("A2");
+    expect(opened?.map.rooms[0][1].isCurrentPosition).toBe(true);
   });
 
   it("spends a key only when an ordinary class opens a locked door", () => {
