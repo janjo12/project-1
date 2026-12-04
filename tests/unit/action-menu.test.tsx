@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { ChargeControl, ItemControl, EquipmentControl } from "@/components/Controls/ActionMenu";
+import { ItemControl, EquipmentControl } from "@/components/Controls/ActionMenu";
 import { EquipmentDetailsMenu, ItemDetailsMenu } from "@/components/Controls/InventoryDetailsMenu";
 import { darkColors, lightColors, ThemeProvider } from "@/components/Common/theme";
 import { PauseMenu } from "@/components/Common/PauseMenu";
+import { POSSIBLE_EQUIPMENT, POSSIBLE_ITEMS } from "@/game/entities/items";
 import { DEFAULT_GAME_SETTINGS } from "@/utils/settings-storage";
 
 async function renderThemed(element: React.ReactNode) {
@@ -28,26 +29,48 @@ test("empty inventory slots are hidden and occupied item and equipment slots app
   expect(screen.getByText("Good Armor")).toBeTruthy();
 });
 
-test("item and charge controls fit their reserved one-third width when equipment is acquired", async () => {
+test("inventory and equipment controls fill the width and expose handed actions beside occupied slots", async () => {
+  const useItem = jest.fn();
+  const dropEquipment = jest.fn();
   const screen = await renderThemed(
-    <View style={{ flexDirection: "row", gap: 6 }}>
-      <ItemControl itemLabel="Health Potion" itemSprite="health_potion_graphic" />
-      <EquipmentControl label="Lightweight Armor" sprite="armor_graphic" />
-      <ChargeControl charged={false} chargeCost={2} disabled={false} onPress={jest.fn()} />
+    <View style={{ flexDirection: "row", gap: 6, width: "100%" }}>
+      <ItemControl itemLabel="Health Potion" itemSprite="health_potion_graphic" showUseNow onUseNow={useItem} />
+      <EquipmentControl label="Lightweight Armor" sprite="armor_graphic" onDrop={dropEquipment} />
     </View>,
   );
 
   const item = screen.getByRole("button", { name: "Health Potion" });
   const equipment = screen.getByRole("button", { name: "Lightweight Armor" });
-  const charge = screen.getByTestId("charge-up-button");
-  for (const control of [item, equipment, charge]) {
+  for (const control of [item, equipment]) {
     const styles = Array.isArray(control.props.style) ? control.props.style : [control.props.style];
     const flat = Object.assign({}, ...styles.filter(style => style && typeof style === "object"));
     expect(flat.flex).toBe(1);
     expect(flat.minWidth ?? 0).toBe(0);
   }
+  expect(screen.getByRole("button", { name: "Use item now" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Drop equipment" })).toBeTruthy();
+  expect(screen.queryByText("Charge up")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Use item now" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Drop equipment" }));
+  expect(useItem).toHaveBeenCalledTimes(1);
+  expect(dropEquipment).toHaveBeenCalledTimes(1);
   expect(screen.getByText("Health Potion").props.numberOfLines).toBe(2);
-  expect(screen.getByText("Charge up").props.numberOfLines).toBe(1);
+});
+
+test("side actions follow the dominant hand and stay hidden with empty slots", async () => {
+  const empty = await renderThemed(<><ItemControl /><EquipmentControl /></>);
+  expect(empty.queryByTestId("side-action-use")).toBeNull();
+  expect(empty.queryByTestId("side-action-drop")).toBeNull();
+  await empty.unmount();
+
+  const left = await renderThemed(<>
+    <ItemControl itemLabel="Key" handedness="left" showUseNow />
+    <EquipmentControl label="Armor" handedness="left" />
+  </>);
+  const itemCluster = left.getByRole("button", { name: "Use item now" }).parent;
+  const equipmentCluster = left.getByRole("button", { name: "Drop equipment" }).parent;
+  expect(itemCluster?.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ flexDirection: "row-reverse" })]));
+  expect(equipmentCluster?.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ flexDirection: "row-reverse" })]));
 });
 
 test("item and equipment details menus show replacement and activation instructions", async () => {
@@ -74,7 +97,8 @@ test("item and equipment details menus show replacement and activation instructi
   await fireEvent.press(screen.getByRole("button", { name: "Spyglass" }));
   expect(screen.getByText("Reveals the full map.")).toBeTruthy();
   expect(screen.getByText(/Pick up another piece of equipment at any time/)).toBeTruthy();
-  await fireEvent.press(screen.getByRole("button", { name: "Drop equipment" }));
+  const dropButtons = screen.getAllByRole("button", { name: "Drop equipment" });
+  await fireEvent.press(dropButtons[dropButtons.length - 1]);
   expect(dropEquipment).toHaveBeenCalledTimes(1);
 });
 
@@ -150,4 +174,12 @@ test("instructions are kept behind the Instructions option in the pause menu", a
   expect(screen.getByText("Running microgame average: 76% of maximum score")).toBeTruthy();
   expect(screen.getByText("Aid: Tap yourself to gain +5 Defense for 2 turns. Charge Up first to also restore 10 Health.")).toBeTruthy();
   expect(screen.getByText("Miracle: Once per level, if you would die without a Health Potion, survive with half your maximum Health. It does not use Energy.")).toBeTruthy();
+  for (const { label } of [...POSSIBLE_ITEMS, ...POSSIBLE_EQUIPMENT]) {
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.getByLabelText(`${label} sprite`)).toBeTruthy();
+  }
+  expect(screen.getByText(/restores 50% of your maximum Health/)).toBeTruthy();
+  expect(screen.getByText(/Charge Up costs 2 Energy · Take 1 damage each turn/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Back to pause menu" }));
+  expect(screen.queryByText("Cursed Amulet")).toBeNull();
 });

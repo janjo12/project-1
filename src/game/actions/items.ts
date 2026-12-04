@@ -41,12 +41,13 @@ export function getEquipmentDescription(id: string | null, revealStats = true) {
 }
 
 export function getInventoryItemActivationDescription(itemId: ItemId | null) {
+  const recoveryPercent = GAME_PARAMETERS.player.itemRecoveryFraction * 100;
   const descriptions: Record<string, string> = {
-    clock: "Activates before a turn-limit game over and adds 5 + current level turns.",
-    "energy-meal": "Activates when your energy reaches zero.",
-    "health-potion": "Activates before you die when your health reaches zero.",
-    key: "Activates when you try to open a locked door.",
-    "silver-bullet": "Activates when you attack a werewolf, replacing your attack skill.",
+    clock: `When the run's turn budget runs out, adds ${GAME_PARAMETERS.turn.clockBaseTurns} turns plus one per current dungeon level.`,
+    "energy-meal": `When spending Energy would bring it to zero, restores ${recoveryPercent}% of your maximum Energy.`,
+    "health-potion": `When damage would bring your Health to zero, restores ${recoveryPercent}% of your maximum Health.`,
+    key: "Unlocks the door when you try to move through a locked doorway.",
+    "silver-bullet": "Instantly kills a werewolf when you attack it, replacing your normal attack.",
   };
   return itemId ? descriptions[itemId] ?? "Activates automatically when needed." : null;
 }

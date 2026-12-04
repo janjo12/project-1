@@ -46,7 +46,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [submitted, setSubmitted] = useState<number | null>(null);
-  const [charged, setCharged] = useState(false);
   const [microgameScore, setMicrogameScore] = useState<number | null>(null);
   const [disconnected, setDisconnected] = useState(false);
   const [playerOptions, setPlayerOptionsState] = useState<RoomResponse["playerOptions"]>({ difficulty: settings.difficulty, handedness: settings.handedness, microgamesEnabled: settings.microgamesEnabled, reducedMotion: settings.reducedMotion });
@@ -54,6 +53,8 @@ export function useRunMultiplayerGame(settings: GameSettings) {
   const deadlineAt = useRef<number | null>(null);
   const mounted = useRef(true);
   const playerOptionsSave = useRef<Promise<void>>(Promise.resolve());
+  const pollInFlight = useRef(false);
+  const pollSequence = useRef(0);
 
   function updatePlayers(next: RoomResponse["players"]) {
     setPlayers(current => samePlayers(current, next) ? current : next);
@@ -88,9 +89,24 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     if (!roomCode || !playerId) return;
     let stopped = false;
     const update = async () => {
+      if (stopped || pollInFlight.current) return;
+      pollInFlight.current = true;
+      const sequence = ++pollSequence.current;
+      const startedAt = performance.now();
+      const previousRevision = revision.current;
       try {
         const result = await pollRoom<RoomResponse>(roomCode, playerId);
         if (stopped) return;
+        const durationMs = Math.round(performance.now() - startedAt);
+        if (result.revision !== previousRevision || durationMs > 2_000) {
+          console.info("[multiplayer-client]", JSON.stringify({
+            event: "poll_state_changed", sequence, roomCode, playerId, role,
+            revision: result.revision, previousRevision,
+            turn: result.state?.turn ?? null, phase: result.state?.phase ?? null,
+            submitted: result.turnSubmitted, playerCount: result.players.length,
+            durationMs, at: new Date().toISOString(),
+          }));
+        }
         updatePlayers(result.players);
         deadlineAt.current = result.deadlineAt;
         setDisconnected(false);
@@ -100,7 +116,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
           revision.current = result.revision;
           if (result.state) {
             setState(result.state);
-            setCharged(false);
             setSubmitted(null);
             setMicrogameScore(null);
           }
@@ -110,21 +125,23 @@ export function useRunMultiplayerGame(settings: GameSettings) {
         if (!stopped) {
           logFailure("poll", cause);
           setDisconnected(true);
-          setError(describeRoomOperationFailure(cause, "poll"));
+          setError(describeRoomOperationFailure(cause, "poll", role === "host"));
         }
+      } finally {
+        pollInFlight.current = false;
       }
     };
     void update();
-    const interval = setInterval(() => void update(), 400);
+    const interval = setInterval(() => void update(), 1_000);
     return () => { stopped = true; clearInterval(interval); };
-  }, [roomCode, playerId, logFailure]);
+  }, [roomCode, playerId, role, logFailure]);
 
   async function run(operation: string, task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     setError("");
     try { await task(); }
-    catch (cause) { logFailure(operation, cause); setError(describeRoomOperationFailure(cause, operation)); }
+    catch (cause) { logFailure(operation, cause); setError(describeRoomOperationFailure(cause, operation, role === "host")); }
     finally { if (mounted.current) setBusy(false); }
   }
 
@@ -224,7 +241,7 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     });
     playerOptionsSave.current = save.catch(cause => {
       logFailure("save_player_options", cause);
-      setError(describeRoomOperationFailure(cause, "save_player_options"));
+      setError(describeRoomOperationFailure(cause, "save_player_options", role === "host"));
     });
     await playerOptionsSave.current;
   }
@@ -233,7 +250,7 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     if (!state || state.ended || disconnected || submitted === state.turn) return;
     setSubmitted(state.turn);
     setError("");
-    const complete = { ...action, charged, ...(microgameScore === null ? {} : { microgameScore }) };
+    const complete = { ...action, charged: action.charged ?? false, ...(microgameScore === null ? {} : { microgameScore }) };
     try {
       const result = await requestRoom<RoomResponse>({ type: "action", code: roomCode, playerId, turn: state.turn, action: complete });
       updatePlayers(result.players);
@@ -242,13 +259,12 @@ export function useRunMultiplayerGame(settings: GameSettings) {
         revision.current = result.revision;
         setState(result.state);
         setSubmitted(null);
-        setCharged(false);
         setMicrogameScore(null);
       }
     } catch (cause) {
       logFailure("submit_action", cause);
       setSubmitted(null);
-      setError(describeRoomOperationFailure(cause, "submit_action"));
+      setError(describeRoomOperationFailure(cause, "submit_action", role === "host"));
       if (isRoomConnectionFailure(cause)) setDisconnected(true);
     }
   }
@@ -294,7 +310,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     busy,
     connected,
     submitted,
-    charged,
     disconnected,
     player: view.player,
     map: view.map,
@@ -312,7 +327,6 @@ export function useRunMultiplayerGame(settings: GameSettings) {
     accept: () => undefined,
     cancelInvitation: () => undefined,
     leave: () => void leave(),
-    toggleCharge: () => setCharged(value => !value),
     microgameScore,
     setMicrogameScore,
   };

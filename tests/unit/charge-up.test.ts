@@ -328,30 +328,21 @@ test("uncharged Warrior support riposte is smaller than a normal attack", async 
   expect(GAME_PARAMETERS.combat.warriorRiposteDamage).toBeLessThan(GAME_PARAMETERS.combat.normalAttackDamage);
 });
 
-test("an uncharged thief spends a turn picking a locked door without a key", async () => {
+test("a Thief unlocks and moves through a locked door in one turn without spending Energy", async () => {
   const { result } = await setup(false, false, 20, 2, "easy", "testthief", true);
   const turn = result.current.turnNumber;
+  const energy = result.current.playerEnergy;
   expect(result.current.inventoryItem).toBeNull();
   expect(result.current.playerScenePosition).toBe("center");
 
-  await act(async () => { await result.current.moveToRoom("east"); });
-
-  expect(result.current.currentRoomId).toBe("A1");
-  expect(result.current.playerScenePosition).toBe("center");
-  expect(getRoom(result.current.dungeonMap, "A1")!.east).toBe("open");
-  expect(result.current.inventoryItem).toBeNull();
-  expect(result.current.turnNumber).toBe(turn + 1);
-});
-
-test("a charged thief picks a locked door without a key and moves through it", async () => {
-  const { result } = await setup(false, false, 20, 2, "easy", "testthief", true);
-  await act(async () => { result.current.toggleCharge(); });
   await act(async () => { await result.current.moveToRoom("east"); });
   await act(async () => { jest.runAllTimers(); });
+
   expect(result.current.currentRoomId).toBe("A2");
   expect(getRoom(result.current.dungeonMap, "A1")!.east).toBe("open");
   expect(result.current.inventoryItem).toBeNull();
-  expect(result.current.isCharged).toBe(false);
+  expect(result.current.playerEnergy).toBe(energy);
+  expect(result.current.turnNumber).toBe(turn + 1);
 });
 
 test("room movement reaches the doorway before changing rooms, then enters from the matching side", async () => {

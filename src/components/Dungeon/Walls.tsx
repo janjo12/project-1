@@ -63,6 +63,7 @@ export function RoomWalls({
             key={position}
             onPress={() => onPress?.(position)}
             pointerEvents={isDisabled ? "none" : "auto"}
+            testID={`doorway-pressable-${position}`}
             style={({ pressed }) => [
               styles.doorwayGap,
               position === "top" || position === "bottom"

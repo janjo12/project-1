@@ -59,18 +59,13 @@ export const GAME_CLASSES: Record<GameClassId, GameClass> = {
     description: "A nimble opportunist who finds extra supplies and slips through locked doors.",
     support: {
       singleplayer: [
-        "Enrich: Tap yourself for a 10% chance to find an item or equipment.",
-        "Charge Up first for a 20% chance. Full slots make the reward fall on the ground.",
+        "Enrich: Tap yourself to search for an item or equipment. A charged ability raises the chance to 20%; full slots make rewards fall on the ground.",
       ].join(" "),
       multiplayer: [
-        "Enrich: Tap yourself or an ally in the same room for a 10% chance to find an item or equipment.",
-        "Charge Up first for a 20% chance. Full slots make the reward fall on the ground.",
+        "Enrich: Tap yourself or an ally in the same room to search for an item or equipment. A charged ability raises the chance to 20%; full slots make rewards fall on the ground.",
       ].join(" "),
     },
-    special: [
-      "Pick Locks: Tap a locked door to pick it without a key.",
-      "Charge Up first to pick it and move through it this turn.",
-    ].join(" "),
+    special: "Pick Locks: Tap a locked doorway to unlock it and move through without spending Energy.",
     microgame: "timed-attack",
     microgameText: "Tap...",
   },

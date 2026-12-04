@@ -12,11 +12,12 @@ import { ScreenShell } from "@/components/Common/ScreenShell";
 import { animateSpriteFlight, measureViewCenterNow } from "@/components/Common/SpriteFlight";
 import { useThemeColors } from "@/components/Common/theme";
 import { getGridPosition, getNeighborInGrid, getRoomId } from "@/game/dungeon/types";
-import { CancelButton, DestructiveButton, NormalButton, PrimaryButton, SegmentedButton, ToggleButton } from "@/components/Controls/ActionButton";
-import { ChargeControl, EquipmentControl, ItemControl } from "@/components/Controls/ActionMenu";
+import { CancelButton, DestructiveButton, PrimaryButton, SegmentedButton, ToggleButton } from "@/components/Controls/ActionButton";
+import { EquipmentControl, ItemControl } from "@/components/Controls/ActionMenu";
 import { EquipmentDetailsMenu, ItemDetailsMenu } from "@/components/Controls/InventoryDetailsMenu";
 import { DungeonMap } from "@/components/Dungeon/DungeonMap";
 import { GameViewPanel } from "@/components/Dungeon/GameViewPanel";
+import { getCombatActionIconForClass } from "@/components/Dungeon/CombatActionPopover";
 import { ResourceBar, ResourceBarGroup } from "@/components/Player/PlayerHUD";
 import { TurnTimerBar } from "@/components/Player/TurnTimerBar";
 import { useMicrogame } from "@/game/actions/use-microgame";
@@ -28,7 +29,6 @@ import { isTestSeed } from "@/utils/seed";
 import { getSupportFeedback } from "@/game/engine/support-feedback";
 import { createTutorialHintsState, leaveTutorialRoom, markTutorialAttack, markTutorialPickup, shouldShowCurrentRoomHint } from "@/game/engine/tutorial-hints";
 import { createSupportEffectStore } from "@/game/state/supportEffectStore";
-import { SetupScreen } from "@/components/Common/SetupScreen";
 export { SetupScreen } from "@/components/Common/SetupScreen";
 
 export function SettingsScreen({ settings, onBack, onUpdate }: {
@@ -171,10 +171,9 @@ export function SingleplayerScreen({ settings, onSettingsChange, onGameOver, onE
       <GameHeader onMenu={() => setIsMenuOpen(true)} />
       <View style={{ flex: 1, minHeight: 0, width: "100%", flexDirection: landscapeLayout ? (settings.handedness === "left" ? "row-reverse" : "row") : "column", gap: landscapeLayout ? 8 : 0 }}>
       {!tinyLayout || landscapeLayout ? <View style={landscapeLayout ? { flex: 1, minWidth: 0, justifyContent: "center" } : { flexShrink: 1, maxHeight: compactLayout ? 116 : undefined, minHeight: 0 }}><DungeonMap currentRoomId={game.currentRoomId} map={game.visibleDungeonMap} compact={compactLayout} landscapeCompact={landscapeLayout} reducedMotion={settings.reducedMotion} showCurrentRoomHint={shouldShowCurrentRoomHint(game.level, tutorial)} /></View> : null}
-      <View ref={controlsRef} style={landscapeLayout ? { width: 96, height: 228, alignSelf: "center", flexShrink: 0, flexDirection: "column", gap: 6 } : { height: 80, flexShrink: 0, flexDirection: "row", gap: 6 }}>
-        {settings.handedness === "left" ? <ChargeControl charged={game.isCharged} chargeCost={chargeCost} disabled={game.isResolving || game.hasLost || (!game.isCharged && game.playerEnergy < chargeCost)} onPress={game.toggleCharge} /> : <EquipmentControl targetRef={equipmentTargetRef} label={game.equipmentLabel} sprite={game.equipmentSprite} onPress={() => setEquipmentMenuOpen(true)} />}
-        <ItemControl targetRef={itemTargetRef} itemLabel={game.inventoryItemLabel} itemSprite={game.inventoryItemSprite} onPress={() => setItemMenuOpen(true)} />
-        {settings.handedness === "left" ? <EquipmentControl targetRef={equipmentTargetRef} label={game.equipmentLabel} sprite={game.equipmentSprite} onPress={() => setEquipmentMenuOpen(true)} /> : <ChargeControl charged={game.isCharged} chargeCost={chargeCost} disabled={game.isResolving || game.hasLost || (!game.isCharged && game.playerEnergy < chargeCost)} onPress={game.toggleCharge} />}
+      <View ref={controlsRef} style={landscapeLayout ? { width: 176, height: 72, alignSelf: "center", flexShrink: 0, flexDirection: "row", gap: 6 } : { height: 80, flexShrink: 0, flexDirection: "row", gap: 6, width: "100%" }}>
+        <ItemControl targetRef={itemTargetRef} handedness={settings.handedness} itemLabel={game.inventoryItemLabel} itemSprite={game.inventoryItemSprite} onPress={() => setItemMenuOpen(true)} showUseNow={game.showUseItemNow} useNowDisabled={!game.canUseItemNow || game.isResolving || game.hasLost} onUseNow={() => { if (game.useItemNow()) setItemMenuOpen(false); }} />
+        <EquipmentControl targetRef={equipmentTargetRef} handedness={settings.handedness} label={game.equipmentLabel} sprite={game.equipmentSprite} onPress={() => setEquipmentMenuOpen(true)} onDrop={() => { game.dropEquipment(); setEquipmentMenuOpen(false); }} dropDisabled={game.isResolving || game.hasLost} />
       </View>
       <View style={{ flex: landscapeLayout ? 2 : 1, minWidth: 0, minHeight: 0 }}>
       <ResourceBarGroup compact={compactLayout} playerSprite={game.playerClass.sprite}>
@@ -191,26 +190,15 @@ export function SingleplayerScreen({ settings, onSettingsChange, onGameOver, onE
         pauseAnimations={microgame.active}
         enemyHealthLossAmount={game.enemyHealthLossAmount}
         hardTurnCounter={game.hardTurnCounter}
-        showStairsObjective
         showMoveHints={tutorialEnabled && isFirstRoom && !tutorial.moveHintDismissed}
         showAttackHints={tutorial.attackPending}
         showGetHint={tutorial.getPending}
         completedTutorialHints={completedTutorialHints}
         supportEffectStore={supportEffectStore}
+        canChargeActions={!game.isResolving && !game.hasLost && game.playerEnergy >= chargeCost}
+        supportIcon={getCombatActionIconForClass(game.playerClass.id)}
         onActorPress={(actor, source) => {
-          if (actor.kind === "enemy") {
-            const werewolfWithSilver = !!game.dungeonMap.entities.monsters[actor.id]?.chases && game.inventoryItem === "silver-bullet";
-            if (werewolfWithSilver) {
-              setCombatMessage("Silver Bullet worked! The Werewolf is defeated.");
-              if (game.attackMonster(actor.id)) setTutorial(previous => markTutorialAttack(previous));
-            } else if (settings.microgamesEnabled) {
-              pendingAttack.current = actor.id;
-              startMicrogame();
-            } else {
-              if (game.attackMonster(actor.id)) setTutorial(previous => markTutorialAttack(previous));
-            }
-          }
-          else if (actor.kind === "item" || actor.kind === "equipment") {
+          if (actor.kind === "item" || actor.kind === "equipment") {
             const isEquipment = actor.kind === "equipment";
             const slotFull = isEquipment ? !!game.equipment : !!game.inventoryItem;
             if (actor.isChest && slotFull) {
@@ -232,11 +220,24 @@ export function SingleplayerScreen({ settings, onSettingsChange, onGameOver, onE
           }
           else if (actor.kind === "stairs") setIsLevelCleared(true);
         }}
-        onDoorwayPress={moveToTutorialRoom}
-        onPlayerPress={() => {
-          supportEffectStore.trigger({ targetId: null, ...getSupportFeedback(game.playerClass.id) });
-          game.supportSelf();
+        onCombatActionPress={(target, charged) => {
+          if (charged) game.toggleCharge();
+          if (target.kind === "player") {
+            supportEffectStore.trigger({ targetId: null, ...getSupportFeedback(game.playerClass.id) });
+            game.supportSelf();
+            return;
+          }
+          const monster = game.dungeonMap.entities.monsters[target.id ?? ""];
+          const werewolfWithSilver = !!monster?.chases && game.inventoryItem === "silver-bullet";
+          if (werewolfWithSilver) {
+            setCombatMessage("Silver Arrow worked! The Werewolf is defeated.");
+            if (game.attackMonster(target.id ?? "")) setTutorial(previous => markTutorialAttack(previous));
+          } else if (settings.microgamesEnabled) {
+            pendingAttack.current = target.id;
+            startMicrogame();
+          } else if (game.attackMonster(target.id ?? "")) setTutorial(previous => markTutorialAttack(previous));
         }}
+        onDoorwayPress={moveToTutorialRoom}
         playerPosition={game.playerScenePosition}
         playerLabel={game.playerLabel}
         playerSprite={game.playerClass.sprite}

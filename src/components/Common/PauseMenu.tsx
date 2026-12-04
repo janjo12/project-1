@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ScrollView, useWindowDimensions } from "react-native";
 
 import { Container, Row, StyledModal, StyledText, Title } from "@/components/Common/Displays";
+import { LootGuide } from "@/components/Common/LootGuide";
 import { DestructiveButton, NormalButton, PrimaryButton, SegmentedButton, ToggleButton } from "@/components/Controls/ActionButton";
 import { getSpecialDescription, getSupportDescription, type GameClassId } from "@/game/config/game-classes";
 import type { GameSettings } from "@/utils/settings-storage";
@@ -51,8 +52,9 @@ export function PauseMenu({
       visible={visible}
     >
       <ScrollView
-        showsVerticalScrollIndicator={false}
-        style={{ maxHeight: height * 0.88, width: "100%" }}
+        key={showInstructions ? "instructions" : "menu"}
+        showsVerticalScrollIndicator={showInstructions}
+        style={{ maxHeight: height * (showInstructions ? 0.74 : 0.88), width: "100%" }}
         contentContainerStyle={{ alignItems: "center", gap: tinyLayout ? 3 : 16, width: "100%" }}
       >
       <Title>{showInstructions ? "Instructions" : "Menu"}</Title>
@@ -69,7 +71,7 @@ export function PauseMenu({
         <StyledText>Items activate automatically when their condition is met. Picking up a replacement drops the item you carry in the current room. Equipment stays active while carried; replacing it or choosing Drop Equipment leaves it in the current room.</StyledText>
         <StyledText>Clearing a floor and taking its stairs restores Health and Energy. Your item and equipment carry over to the next floor.</StyledText>
         <StyledText>Running microgame average: {microgameAverage === null ? "No scores yet" : `${Math.round(microgameAverage)}% of maximum score`}</StyledText>
-        <PrimaryButton accessibilityLabel="Back to pause menu" accessibilityRole="button" label="Back" onPress={() => setShowInstructions(false)} />
+        <LootGuide />
       </> : <>
         <Container style={tinyLayout ? { gap: 6 } : undefined}>
           <Row>
@@ -91,6 +93,7 @@ export function PauseMenu({
         <DestructiveButton accessibilityLabel={quitLabel} accessibilityRole="button" label={quitLabel} onPress={onQuitToTitle} />
       </>}
       </ScrollView>
+      {showInstructions ? <PrimaryButton accessibilityLabel="Back to pause menu" accessibilityRole="button" label="Back" onPress={() => setShowInstructions(false)} /> : null}
     </StyledModal>
   );
 }

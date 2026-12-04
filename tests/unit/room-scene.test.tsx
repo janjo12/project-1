@@ -98,6 +98,40 @@ test.each(["top", "right", "bottom", "left"] as const)(
     expect(arrowOffset.animationIterationCount).toBe("infinite");
     expect(arrowOffset.animationName.to).toBeDefined();
     expect(screen.getByRole("button", { name: `Tap ${playerPosition} doorway to move` })).toBeTruthy();
+    const doorwayTarget = StyleSheet.flatten(screen.getByTestId(`doorway-pressable-${playerPosition}`).props.style);
+    const arrowStyle = StyleSheet.flatten(screen.getByTestId(`doorway-arrow-${playerPosition}`).props.style);
+    expect(doorwayTarget.width).toBe(64);
+    expect(doorwayTarget.height).toBe(64);
+    expect(arrowStyle.fontSize).toBeLessThanOrEqual(doorwayTarget.width);
+    expect(Math.abs(arrowOffset.transform[0][playerPosition === "top" || playerPosition === "bottom" ? "translateY" : "translateX"])).toBeLessThan(doorwayTarget.width / 2);
+  },
+);
+
+test.each(["top", "right", "bottom", "left"] as const)(
+  "pressing the visible %s movement arrow activates its aligned doorway target",
+  async position => {
+    const onDoorwayPress = jest.fn();
+    const screen = await render(
+      <RoomScene
+        actors={[]}
+        doorways={{ top: "open", right: "open", bottom: "open", left: "open" }}
+        enemyHealthLossAmount={0}
+        onDoorwayPress={onDoorwayPress}
+        playerEnergyLossAmount={0}
+        playerHealthLossAmount={0}
+        playerPosition="center"
+        playerSprite="warrior_graphic"
+        roomId="A1"
+        sceneScale={1}
+      />,
+    );
+
+    const arrow = screen.getByTestId(`doorway-arrow-${position}`);
+    const arrowPosition = screen.getByTestId(`doorway-arrow-position-${position}`);
+    const target = screen.getByTestId(`doorway-pressable-${position}`);
+    expect(arrowPosition.props.pointerEvents).toBe("none");
+    await fireEvent.press(target);
+    expect(onDoorwayPress).toHaveBeenCalledWith(position);
   },
 );
 
@@ -235,7 +269,7 @@ test("werewolf uses the shared room-entry animation and pauses idle bob while en
   expect(idleLayers[0].props.style[1].animationPlayState).toBe("paused");
 });
 
-test("pressing an enemy sends that actor to the game handler", async () => {
+test("pressing an enemy opens combat actions and attack sends that actor to the game handler", async () => {
   const onActorPress = jest.fn();
   const zombie = {
     id: "zombie",
@@ -247,15 +281,18 @@ test("pressing an enemy sends that actor to the game handler", async () => {
   const screen = await render(
     <GameViewPanel
       animationFrame={createCombatAnimationFrame()}
-      onActorPress={onActorPress}
+      onCombatActionPress={onActorPress}
       roomDoorways={doorways}
       roomSceneActors={[zombie]}
     />,
   );
 
-  await fireEvent.press(screen.getByRole("button", { name: "Zombie" }));
+  await fireEvent.layout(screen.getByTestId("room-scene-container"), { width: 394, height: 298 });
 
-  expect(onActorPress).toHaveBeenCalledWith(zombie);
+  await fireEvent.press(screen.getByRole("button", { name: "Zombie" }));
+  expect(screen.getByRole("button", { name: "Attack" })).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Attack" }));
+  expect(onActorPress).toHaveBeenCalledWith({ kind: "enemy", id: "zombie" }, false);
   expect(screen.queryByText("Zombie")).toBeNull();
   expect(screen.queryByText("Player")).toBeNull();
 });
@@ -297,6 +334,53 @@ test("player and enemy press targets cover the full actor sprite envelope", asyn
     expect(dimensions.width).toBe(80);
     expect(dimensions.height).toBe(80);
   }
+});
+
+test("pressing a clickable ally sprite invokes the actor handler with that player", async () => {
+  const ally = { id: "ally", kind: "player" as const, label: "Cleric · ally", sprite: "cleric_graphic", position: "right" as const };
+  const onActorPress = jest.fn();
+  const screen = await render(
+    <RoomScene
+      actors={[ally]}
+      doorways={doorways}
+      enemyHealthLossAmount={0}
+      onCombatActionPress={onActorPress}
+      playerEnergyLossAmount={0}
+      playerHealthLossAmount={0}
+      playerPosition="center"
+      playerSprite="warrior_graphic"
+      roomId="A1"
+      sceneScale={1}
+    />,
+  );
+
+  await fireEvent.layout(screen.getByTestId("room-scene-container"), { width: 394, height: 298 });
+  await fireEvent.press(screen.getByRole("button", { name: "Cleric · ally" }));
+  expect(screen.getByRole("button", { name: "Support" })).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Support" }));
+  expect(onActorPress).toHaveBeenCalledWith({ kind: "player", id: "ally" }, false);
+});
+
+test("pressing the local player sprite opens the combat action selector", async () => {
+  const screen = await render(
+    <RoomScene
+      actors={[]}
+      doorways={doorways}
+      enemyHealthLossAmount={0}
+      playerEnergyLossAmount={0}
+      playerHealthLossAmount={0}
+      playerPosition="center"
+      playerSprite="warrior_graphic"
+      roomId="A1"
+      sceneScale={1}
+    />,
+  );
+
+  await fireEvent.layout(screen.getByTestId("room-scene-container"), { width: 394, height: 298 });
+  await fireEvent.press(screen.getByRole("button", { name: "Player" }));
+  expect(screen.getByRole("button", { name: "Support" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Charged support" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel combat action" })).toBeTruthy();
 });
 
 test("loot chests render only the chest sprite while keeping an accessible pickup name", async () => {

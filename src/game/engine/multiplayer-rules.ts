@@ -309,10 +309,7 @@ export function resolveMultiplayerTurn(
     if (doorway === "wall" || doorway === "guarded") continue;
     if (doorway === "locked" && mover.health > 0) {
       const hadKey = mover.item === "key";
-      const cost = getEquipmentStats(mover.equipment ?? null).chargeCost;
-      const charged = !!action.charged && mover.energy >= cost;
-      const thiefMustSpendTurnToPick = mover.classId === "thief" && !charged && !hadKey;
-      if ((!hadKey && mover.classId !== "thief") || thiefMustSpendTurnToPick) continue;
+      if (!hadKey && mover.classId !== "thief") continue;
     }
     const neighbor = getNeighborInGrid(state.map.rooms, room, direction);
     if (neighbor) roomsEnteredThisTurn.add(getRoomId(neighbor));
@@ -374,7 +371,9 @@ export function resolveMultiplayerTurn(
         player.item = null;
       }
     }
-    const isChargeableAction = !!action && ["ATTACK", "MOVE", "PICKUP", "PICKUP_EQUIPMENT"].includes(action.type);
+    const isThiefLockPick = action?.type === "MOVE" && player.classId === "thief" && player.item !== "key" &&
+      room?.[action.target as Direction] === "locked";
+    const isChargeableAction = !!action && ["ATTACK", "MOVE", "PICKUP", "PICKUP_EQUIPMENT"].includes(action.type) && !isThiefLockPick;
     const chargeCost = getEquipmentStats(player.equipment ?? null).chargeCost;
     const charged = isChargeableAction && !!action.charged && player.energy >= chargeCost;
     if (charged) {
@@ -382,9 +381,6 @@ export function resolveMultiplayerTurn(
       player.energy = result.nextEnergy;
       if (result.usesMeal) player.item = null;
     }
-    const isThiefLockPick = action?.type === "MOVE" &&
-      player.classId === "thief" && player.item !== "key" &&
-      room?.[action.target as Direction] === "locked";
     const isFreeAction = action?.type === "MOVE" || action?.type === "PICKUP" || action?.type === "PICKUP_EQUIPMENT";
     if (charged && isFreeAction && !isThiefLockPick) {
       player.energy = Math.min(PLAYER_MAX_ENERGY, player.energy + chargeCost);
@@ -392,22 +388,18 @@ export function resolveMultiplayerTurn(
     if (action?.type === "MOVE" && ["north", "east", "south", "west"].includes(action.target ?? "")) {
       const direction = action.target as Direction;
       const wasLocked = room?.[direction] === "locked";
-      const hadKey = player.item === "key";
       if (wasLocked && (player.item === "key" || player.classId === "thief")) {
         state.map = unlockDoor(state.map, player.roomId, direction);
         if (player.item === "key") player.item = null;
       }
       const destination = getConnectedRoomId(state.map, player.roomId, direction);
       if (destination) {
-        const thiefMustSpendTurnToPick = wasLocked && player.classId === "thief" && !charged && !hadKey;
-        if (!thiefMustSpendTurnToPick) {
-          player.roomId = destination;
-          state.map = moveCurrentPosition(state.map, destination);
-          if (player.id === state.werewolfAggroPlayerId && werewolf && werewolf.currentHealth > 0) {
-            state.map = moveWerewolfToRoom(state.map, player.roomId);
-          }
-          continue;
+        player.roomId = destination;
+        state.map = moveCurrentPosition(state.map, destination);
+        if (player.id === state.werewolfAggroPlayerId && werewolf && werewolf.currentHealth > 0) {
+          state.map = moveWerewolfToRoom(state.map, player.roomId);
         }
+        continue;
       }
     }
     if (action?.type === "ATTACK") {

@@ -30,10 +30,18 @@ const CLEANUP_INTERVAL_MS = 60 * 1000;
 const MAX_ACTIVE_ROOMS = readPositiveInteger(process.env.MULTIPLAYER_MAX_ACTIVE_ROOMS, 1_000, 10_000);
 const globalSessions = globalThis as typeof globalThis & { __project1MultiplayerSessions?: Map<string, Session> };
 const sessions = globalSessions.__project1MultiplayerSessions ??= new Map<string, Session>();
+const globalInstance = globalThis as typeof globalThis & { __project1MultiplayerInstanceId?: string };
+const instanceId = globalInstance.__project1MultiplayerInstanceId ??= randomBytes(4).toString("hex");
 const globalCleanupClock = globalThis as typeof globalThis & { __project1MultiplayerLastCleanupAt?: number };
 const roomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function logRoomEvent(event: string, session: Pick<Session, "code" | "playerIds" | "state" | "revision" | "deadlineAt">, details: Record<string, unknown> = {}) {
-  console.info("[multiplayer-room]", JSON.stringify({ event, roomCode: session.code, playerCount: session.playerIds.length, started: !!session.state, turn: session.state?.turn ?? null, revision: session.revision, deadlineAt: session.deadlineAt, at: new Date().toISOString(), ...details }));
+  console.info("[multiplayer-room]", JSON.stringify({ event, instanceId, roomCode: session.code, playerCount: session.playerIds.length, started: !!session.state, turn: session.state?.turn ?? null, revision: session.revision, deadlineAt: session.deadlineAt, at: new Date().toISOString(), ...details }));
+}
+
+function logRequest(event: "request_succeeded" | "request_failed", requestId: string, method: string, details: Record<string, unknown>) {
+  const output = JSON.stringify({ event, requestId, instanceId, method, at: new Date().toISOString(), ...details });
+  if (event === "request_failed") console.error("[multiplayer-room]", output);
+  else console.info("[multiplayer-room]", output);
 }
 
 function readPositiveInteger(value: string | undefined, fallback: number, maximum: number) {
@@ -170,48 +178,83 @@ function getSession(code: string) {
 }
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  const requestId = randomBytes(6).toString("hex");
   cleanExpiredSessions();
   const url = new URL(request.url);
   const session = getSession(url.searchParams.get("code") ?? "");
   const playerId = url.searchParams.get("playerId") ?? "";
-  if (!session || !session.playerIds.includes(playerId)) return json({ error: "That room is closed or this player has left." }, 404);
-  return json(publicSession(session, playerId));
+  if (!session || !session.playerIds.includes(playerId)) {
+    logRequest("request_failed", requestId, "GET", { roomCode: url.searchParams.get("code") ?? null, playerId, status: 404, reason: !session ? "room_missing_on_instance" : "player_missing", localRoomCount: sessions.size, durationMs: Date.now() - startedAt });
+    return json({ error: "That room is closed or this player has left." }, 404);
+  }
+  const result = publicSession(session, playerId);
+  const durationMs = Date.now() - startedAt;
+  if (durationMs > 1_000) logRequest("request_succeeded", requestId, "GET", { roomCode: session.code, playerId, status: 200, revision: session.revision, turn: session.state?.turn ?? null, durationMs, slow: true });
+  return json(result);
 }
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
+  const requestId = randomBytes(6).toString("hex");
+  let requestOperation: string | null = null;
+  let requestRoomCode: string | null = null;
+  let requestPlayerId: string | null = null;
+  const respond = (body: unknown, status = 200) => {
+    logRequest(status >= 400 ? "request_failed" : "request_succeeded", requestId, "POST", {
+      operation: requestOperation,
+      roomCode: requestRoomCode,
+      playerId: requestPlayerId,
+      status,
+      ...(status >= 400 && isRecord(body) && typeof body.error === "string" ? { error: body.error } : {}),
+      revision: requestRoomCode ? sessions.get(requestRoomCode)?.revision ?? null : null,
+      localRoomCount: sessions.size,
+      durationMs: Date.now() - startedAt,
+    });
+    return json(body, status);
+  };
   cleanExpiredSessions();
   let body: unknown;
   try { body = await request.json(); }
-  catch { return json({ error: "Send a valid JSON request." }, 400); }
-  if (!isRecord(body) || typeof body.type !== "string") return json({ error: "Invalid multiplayer request." }, 400);
+  catch { return respond({ error: "Send a valid JSON request." }, 400); }
+  if (!isRecord(body) || typeof body.type !== "string") {
+    return respond({ error: "Invalid multiplayer request." }, 400);
+  }
+  requestOperation = body.type;
 
   if (body.type === "create") {
     const requestedSeed = body.seed;
     if (typeof requestedSeed !== "string") {
-      return json({ error: "Choose a valid seed before hosting." }, 400);
+      return respond({ error: "Choose a valid seed before hosting." }, 400);
     }
     if (sessions.size >= MAX_ACTIVE_ROOMS) {
       cleanExpiredSessions(true);
-      if (sessions.size >= MAX_ACTIVE_ROOMS) return json({ error: "The multiplayer server is at room capacity. Try again shortly." }, 503);
+      if (sessions.size >= MAX_ACTIVE_ROOMS) return respond({ error: "The multiplayer server is at room capacity. Try again shortly." }, 503);
     }
     const code = newCode();
-    if (!isMultiplayerPlayerOptionsPatch(body)) return json({ error: "Choose valid personal gameplay options." }, 400);
+    if (!isMultiplayerPlayerOptionsPatch(body)) return respond({ error: "Choose valid personal gameplay options." }, 400);
     const hostOptions = updateMultiplayerPlayerOptions(DEFAULT_MULTIPLAYER_PLAYER_OPTIONS, multiplayerPlayerOptionsPatch(body));
     const session: Session = { code, seed: requestedSeed.trim() || "web-playtest", playerIds: ["host"], playerOptions: { host: hostOptions }, botPlayerIds: new Set(), readyPlayerIds: new Set(), nextPlayerNumber: 2, nextBotNumber: 1, state: null, actions: new Map(), revision: 0, timer: null, deadlineAt: null, touchedAt: Date.now() };
     sessions.set(code, session);
+    requestRoomCode = code;
+    requestPlayerId = "host";
     logRoomEvent("created", session);
-    return json(publicSession(session, "host"), 201);
+    return respond(publicSession(session, "host"), 201);
   }
 
   const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+  requestRoomCode = code || null;
+  requestPlayerId = typeof body.playerId === "string" ? body.playerId : null;
   const session = getSession(code);
-  if (!session) return json({ error: "That room code was not found. Check it and try again." }, 404);
+  if (!session) {
+    return respond({ error: "That room code was not found. Check it and try again." }, 404);
+  }
 
   if (body.type === "add-bot") {
     const playerId = typeof body.playerId === "string" ? body.playerId : "";
-    if (playerId !== "host") return json({ error: "Only the host can add a bot." }, 403);
-    if (session.state) return json({ error: "Bots can only be added before the game starts." }, 409);
-    if (session.playerIds.length >= MAX_MULTIPLAYER_PLAYERS) return json({ error: "This room already has the maximum of eight players." }, 409);
+    if (playerId !== "host") return respond({ error: "Only the host can add a bot." }, 403);
+    if (session.state) return respond({ error: "Bots can only be added before the game starts." }, 409);
+    if (session.playerIds.length >= MAX_MULTIPLAYER_PLAYERS) return respond({ error: "This room already has the maximum of eight players." }, 409);
     const botId = `bot-${session.nextBotNumber++}`;
     session.playerIds.push(botId);
     session.botPlayerIds.add(botId);
@@ -219,35 +262,35 @@ export async function POST(request: Request) {
     session.readyPlayerIds.add(botId);
     session.revision += 1;
     logRoomEvent("bot_added", session, { botId });
-    return json(publicSession(session, playerId), 201);
+    return respond(publicSession(session, playerId), 201);
   }
 
   if (body.type === "join") {
-    if (session.state) return json({ error: "This game has already started." }, 409);
-    if (session.playerIds.length >= MAX_MULTIPLAYER_PLAYERS) return json({ error: "This room is full." }, 409);
-    if (!isMultiplayerPlayerOptionsPatch(body)) return json({ error: "Choose valid personal gameplay options." }, 400);
+    if (session.state) return respond({ error: "This game has already started." }, 409);
+    if (session.playerIds.length >= MAX_MULTIPLAYER_PLAYERS) return respond({ error: "This room is full." }, 409);
+    if (!isMultiplayerPlayerOptionsPatch(body)) return respond({ error: "Choose valid personal gameplay options." }, 400);
     const playerId = `player-${session.nextPlayerNumber++}`;
     session.playerIds.push(playerId);
     session.playerOptions[playerId] = updateMultiplayerPlayerOptions(DEFAULT_MULTIPLAYER_PLAYER_OPTIONS, multiplayerPlayerOptionsPatch(body));
     session.revision += 1;
     logRoomEvent("joined", session, { playerId });
-    return json(publicSession(session, playerId), 201);
+    return respond(publicSession(session, playerId), 201);
   }
 
   const playerId = typeof body.playerId === "string" ? body.playerId : "";
-  if (!session.playerIds.includes(playerId)) return json({ error: "This player is no longer in the room." }, 404);
+  if (!session.playerIds.includes(playerId)) return respond({ error: "This player is no longer in the room." }, 404);
 
   if (body.type === "configure") {
     const requestedSeed = body.seed;
-    if (session.state) return json({ error: "This game has already started." }, 409);
+    if (session.state) return respond({ error: "This game has already started." }, 409);
     if (playerId !== "host" && body.seed !== undefined) {
-      return json({ error: "Only the host can change the shared seed." }, 403);
+      return respond({ error: "Only the host can change the shared seed." }, 403);
     }
     if (body.seed !== undefined && typeof body.seed !== "string") {
-      return json({ error: "Choose a valid seed before starting." }, 400);
+      return respond({ error: "Choose a valid seed before starting." }, 400);
     }
     if (!isMultiplayerPlayerOptionsPatch(body)) {
-      return json({ error: "Choose valid personal gameplay options." }, 400);
+      return respond({ error: "Choose valid personal gameplay options." }, 400);
     }
     session.playerOptions[playerId] = updateMultiplayerPlayerOptions(session.playerOptions[playerId], multiplayerPlayerOptionsPatch(body));
     if (requestedSeed !== undefined) session.seed = typeof requestedSeed === "string" ? requestedSeed.trim() || "web-playtest" : session.seed;
@@ -255,59 +298,59 @@ export async function POST(request: Request) {
       session.playerOptions[botId] = getBotPlayerOptions(session.playerOptions.host);
     }
     session.revision += 1;
-    return json(publicSession(session, playerId));
+    return respond(publicSession(session, playerId));
   }
 
   if (body.type === "options") {
-    if (session.state) return json({ error: "Gameplay options are locked after the game starts." }, 409);
-    if (!isMultiplayerPlayerOptionsPatch(body)) return json({ error: "Choose valid personal gameplay options." }, 400);
+    if (session.state) return respond({ error: "Gameplay options are locked after the game starts." }, 409);
+    if (!isMultiplayerPlayerOptionsPatch(body)) return respond({ error: "Choose valid personal gameplay options." }, 400);
     session.playerOptions[playerId] = updateMultiplayerPlayerOptions(session.playerOptions[playerId], multiplayerPlayerOptionsPatch(body));
     session.readyPlayerIds.delete(playerId);
     session.revision += 1;
-    return json(publicSession(session, playerId));
+    return respond(publicSession(session, playerId));
   }
 
   if (body.type === "ready") {
-    if (session.state) return json({ error: "This game has already started." }, 409);
-    if (playerId === "host") return json({ error: "The host starts the room from the shared game options." }, 403);
-    if (!isMultiplayerPlayerOptionsPatch(body)) return json({ error: "Choose valid personal gameplay options." }, 400);
+    if (session.state) return respond({ error: "This game has already started." }, 409);
+    if (playerId === "host") return respond({ error: "The host starts the room from the shared game options." }, 403);
+    if (!isMultiplayerPlayerOptionsPatch(body)) return respond({ error: "Choose valid personal gameplay options." }, 400);
     session.playerOptions[playerId] = updateMultiplayerPlayerOptions(session.playerOptions[playerId], multiplayerPlayerOptionsPatch(body));
     session.readyPlayerIds.add(playerId);
     session.revision += 1;
     logRoomEvent("player_ready", session, { playerId });
-    return json(publicSession(session, playerId));
+    return respond(publicSession(session, playerId));
   }
 
   if (body.type === "start") {
-    if (playerId !== "host") return json({ error: "Only the host can start the game." }, 403);
-    if (session.state) return json({ error: "This game has already started." }, 409);
-    if (session.playerIds.length < 2) return json({ error: "Add a bot or join from a second browser before starting." }, 409);
-    if (session.playerIds.some(id => id !== "host" && !session.readyPlayerIds.has(id))) return json({ error: "Wait for every player to finish their own options and press Start." }, 409);
+    if (playerId !== "host") return respond({ error: "Only the host can start the game." }, 403);
+    if (session.state) return respond({ error: "This game has already started." }, 409);
+    if (session.playerIds.length < 2) return respond({ error: "Add a bot or join from a second browser before starting." }, 409);
+    if (session.playerIds.some(id => id !== "host" && !session.readyPlayerIds.has(id))) return respond({ error: "Wait for every player to finish their own options and press Start." }, 409);
     session.state = createMultiplayerState(session.seed, "normal", [...session.playerIds]);
     for (const [id, options] of Object.entries(session.playerOptions)) {
       if (id in session.state.players) session.state.players[id].gameplayOptions = options;
     }
     logRoomEvent("started", session, { seed: session.seed });
     session.revision += 1;
-    return json(publicSession(session, playerId));
+    return respond(publicSession(session, playerId));
   }
 
   if (body.type === "action") {
-    if (session.botPlayerIds.has(playerId)) return json({ error: "Bots choose their own actions." }, 403);
-    if (!session.state || session.state.ended) return json({ error: "The game is not accepting actions." }, 409);
+    if (session.botPlayerIds.has(playerId)) return respond({ error: "Bots choose their own actions." }, 403);
+    if (!session.state || session.state.ended) return respond({ error: "The game is not accepting actions." }, 409);
     const turn = body.turn;
-    if (!Number.isSafeInteger(turn) || turn !== session.state.turn || !validAction(body.action)) return json({ error: "That action is invalid or belongs to an earlier turn." }, 400);
+    if (!Number.isSafeInteger(turn) || turn !== session.state.turn || !validAction(body.action)) return respond({ error: "That action is invalid or belongs to an earlier turn." }, 400);
     if (session.state.phase === "playing" && (session.state.players[playerId]?.health ?? 0) <= 0 && !["MOVE", "ATTACK", "SUPPORT"].includes(body.action.type)) {
-      return json({ error: "Ghosts can only move, attack, or support." }, 403);
+      return respond({ error: "Ghosts can only move, attack, or support." }, 403);
     }
-    if (!eligiblePlayers(session).includes(playerId)) return json({ error: "This player cannot act during the current phase." }, 403);
-    if (session.actions.has(playerId)) return json({ error: "You already submitted an action for this turn." }, 409);
+    if (!eligiblePlayers(session).includes(playerId)) return respond({ error: "This player cannot act during the current phase." }, 403);
+    if (session.actions.has(playerId)) return respond({ error: "You already submitted an action for this turn." }, 409);
     session.actions.set(playerId, body.action);
     scheduleTurnDeadline(session);
     const humanPlayers = eligiblePlayers(session).filter(id => !session.botPlayerIds.has(id));
     if (session.actions.size === humanPlayers.length) finishTurn(session);
     logRoomEvent("action_submitted", session, { playerId, actionType: body.action.type, pendingActions: session.actions.size });
-    return json(publicSession(session, playerId));
+    return respond(publicSession(session, playerId));
   }
 
   if (body.type === "leave") {
@@ -317,7 +360,7 @@ export async function POST(request: Request) {
       session.timer = null;
       session.deadlineAt = null;
       sessions.delete(session.code);
-      return json({ ok: true });
+      return respond({ ok: true });
     }
     session.playerIds = session.playerIds.filter(id => id !== playerId);
     delete session.playerOptions[playerId];
@@ -332,8 +375,8 @@ export async function POST(request: Request) {
     }
     session.revision += 1;
     logRoomEvent("player_left", session, { playerId });
-    return json({ ok: true });
+    return respond({ ok: true });
   }
 
-  return json({ error: "Unknown multiplayer request." }, 400);
+  return respond({ error: "Unknown multiplayer request." }, 400);
 }

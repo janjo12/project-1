@@ -59,6 +59,7 @@ test("attacks resolve directly and enemies still respond when attack microgames 
   expect(initialPlayerHealth).toBe(Number(await playerHealth.getAttribute("aria-valuemax")));
 
   await page.getByRole("button", { name: "Pixel Golem", exact: true }).click();
+  await page.getByRole("button", { name: "Attack", exact: true }).click();
   await expect(page.getByTestId("microgame-overlay")).toHaveCount(0);
   const expectedDirectAttackDamage = Math.floor(GAME_PARAMETERS.combat.normalAttackDamage * 1.1);
   await expect(enemyHealth).toHaveAttribute("aria-valuenow", String(initialEnemyHealth - expectedDirectAttackDamage), { timeout: 5000 });

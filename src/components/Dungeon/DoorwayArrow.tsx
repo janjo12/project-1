@@ -28,11 +28,9 @@ const DOOR_ARROW_MOTION = {
 };
 
 export function getDoorwayPlayerOffset(position: DoorPosition, playerPosition: DoorPosition | "center"): ViewStyle | undefined {
+  // Arrow and hit target stay centered together; the player's higher z-index handles overlap.
   if (position !== playerPosition) return undefined;
-  if (position === "top") return { height: 8, top: 28 };
-  if (position === "bottom") return { height: 8, bottom: 28 };
-  if (position === "left") return { width: 8, left: 28 };
-  return { width: 8, right: 28 };
+  return undefined;
 }
 
 export function DoorwayArrow({ position, reducedMotion, animationsPaused, style }: {

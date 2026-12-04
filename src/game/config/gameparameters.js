@@ -68,7 +68,7 @@ export const GAME_PARAMETERS = Object.freeze({
     Object.freeze({ id: "heavy-weapon", label: "Heavy Weapon", description: "Greatly boosts Attack, but lowers Defense", sprite: "heavy_weapon_graphic", attack: 30, defense: -5 }),
     Object.freeze({ id: "amulet", label: "Amulet", description: "Reduces Energy cost", sprite: "amulet_graphic", attack: 0, defense: 0, chargeCost: 5 }),
     Object.freeze({ id: "cursed-amulet", label: "Cursed Amulet", description: "Greatly reduces Energy cost, but hurts you each turn", sprite: "amulet_graphic", attack: 0, defense: 0, chargeCost: 2, turnDamage: 1, hiddenDescription: true }),
-    Object.freeze({ id: "spyglass", label: "Spyglass", description: "Peeks into adjacent rooms", sprite: "spyglass_graphic", attack: 0, defense: 0 }),
+    Object.freeze({ id: "spyglass", label: "Spyglass", description: "Reveals rooms adjacent to your current room on the dungeon map", sprite: "spyglass_graphic", attack: 0, defense: 0 }),
   ]),
   player: Object.freeze({
     itemRecoveryFraction: 0.5,

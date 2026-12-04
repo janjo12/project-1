@@ -10,6 +10,7 @@ import { RoomFloor } from "@/components/Dungeon/Floor";
 import { RoomWalls, SceneSprite } from "@/components/Dungeon/Walls";
 import { createStyles } from "@/components/Dungeon/room-scene-styles";
 import { RoomEntryAnimation, type EntryPosition } from "@/components/Dungeon/RoomEntryAnimation";
+import { CombatActionPopover, type CombatActionTarget } from "@/components/Dungeon/CombatActionPopover";
 import { CombatantSprite } from "@/components/Enemy/Enemy";
 import { EnemyHealthBar, FloatingResourceLoss, FloatingTextFeedback } from "@/components/Enemy/EnemyFeedback";
 import { COMBAT_ANIMATION, createCombatAnimationFrame, type CombatAnimationFrame } from "@/game/entities";
@@ -87,8 +88,10 @@ type RoomSceneProps = {
   sceneScale: number;
   disabled?: boolean;
   onActorPress?: (actor: RoomSceneActor, source?: ScreenPoint) => void;
+  onCombatActionPress?: (target: CombatActionTarget, charged: boolean) => void;
+  canChargeActions?: boolean;
+  supportIcon?: string;
   onDoorwayPress?: (position: DoorPosition) => void;
-  onPlayerPress?: () => void;
   roomId?: string;
   reducedMotion?: boolean;
   animationsPaused?: boolean;
@@ -118,8 +121,10 @@ export function RoomScene({
   canPassBlockedDoorways = false,
   disabled = false,
   onActorPress,
+  onCombatActionPress,
+  canChargeActions = false,
+  supportIcon = "shield-alt",
   onDoorwayPress,
-  onPlayerPress,
   roomId,
   reducedMotion = false,
   animationsPaused = false,
@@ -202,6 +207,7 @@ export function RoomScene({
   const localPlayerSlot = slots["local-player"];
   const activeEnemy = actors.find(actor => actor.kind === "enemy" && actor.isActive);
   const activeEnemySlot = activeEnemy ? slots[`enemy:${activeEnemy.id}`] : null;
+  const [combatPopover, setCombatPopover] = useState<(CombatActionTarget & { roomId: string; anchor: ScreenPoint; position: ScenePosition }) | null>(null);
   const playerAttackVector = activeEnemySlot ? getDirectionVector(localPlayerSlot, activeEnemySlot) : STATIC_DAMAGE_VECTOR;
   const playerDamageVector = activeEnemySlot ? getDirectionVector(activeEnemySlot, localPlayerSlot) : STATIC_ATTACK_VECTOR;
   const playerVisualSize = getActorSpriteSize(playerSprite) * humanFormScale;
@@ -223,9 +229,14 @@ export function RoomScene({
     : 0;
   const sceneWidth = SCENE_WIDTH * scale;
   const sceneHeight = SCENE_HEIGHT * scale;
+  const combatPopoverForRoom = combatPopover?.roomId === (roomId ?? "") ? combatPopover : null;
+  const showCombatActions = (kind: "enemy" | "player", id: string | null, position: ScenePosition) => {
+    const slot = kind === "player" && id === null ? localPlayerSlot : slots[`${kind}:${id}`] ?? localPlayerSlot;
+    setCombatPopover({ roomId: roomId ?? "", kind, id, position, anchor: { x: slot.x + slot.size / 2, y: slot.y + slot.size / 2 } });
+  };
 
   return (
-    <View style={{ alignItems: "center", width: "100%" }} onLayout={event => setWidth(Math.max(0, event.nativeEvent.layout.width - 10))}>
+    <View testID="room-scene-container" style={{ alignItems: "center", width: "100%" }} onLayout={event => setWidth(Math.max(0, event.nativeEvent.layout.width - 10))}>
     <View testID="dungeon-room-frame" style={[styles.sceneArea, { width: sceneWidth + 10, height: sceneHeight + 10, transform: shortLandscape ? [{ translateY: -10 }] : undefined }]}>
       <Animated.View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0,
         width: SCENE_WIDTH, height: SCENE_HEIGHT, transformOrigin: "top left",
@@ -268,6 +279,7 @@ export function RoomScene({
           disabled={disabled}
           reducedMotion={reducedMotion || systemReducedMotion}
           onPress={onActorPress}
+          onCombatActionPress={showCombatActions}
           isEntering={actor.isEntering ?? false}
           entryPosition={actor.entryPosition ?? "center"}
           showAttackHint={showAttackHints && actor.kind === "enemy"}
@@ -299,9 +311,19 @@ export function RoomScene({
         entering={transitionKey !== null}
         entryPosition={playerPosition}
         completedTutorialHints={completedTutorialHints}
-        onPress={onPlayerPress}
+        onPress={() => showCombatActions("player", null, "center")}
         supportEffectStore={supportEffectStore}
       />
+      {combatPopoverForRoom ? <CombatActionPopover
+        key={`${combatPopoverForRoom.roomId}:${combatPopoverForRoom.kind}:${combatPopoverForRoom.id ?? "local"}`}
+        anchor={combatPopoverForRoom.anchor}
+        orientation={combatPopoverForRoom.position === "left" || combatPopoverForRoom.position === "right" ? "column" : "row"}
+        targetKind={combatPopoverForRoom.kind}
+        supportIcon={supportIcon}
+        canCharge={canChargeActions}
+        onAction={charged => onCombatActionPress?.({ kind: combatPopoverForRoom.kind, id: combatPopoverForRoom.id }, charged)}
+        onDismiss={() => setCombatPopover(null)}
+      /> : null}
       </Animated.View>
       </Animated.View>
       <RoomFrameBorder doorways={doorways} colors={colors} width={sceneWidth} height={sceneHeight} />
@@ -349,6 +371,7 @@ type SceneActorProps = {
   reducedMotion: boolean;
   animationsPaused: boolean;
   onPress?: (actor: RoomSceneActor, source?: ScreenPoint) => void;
+  onCombatActionPress?: (kind: "enemy" | "player", id: string, position: ScenePosition) => void;
   isEntering: boolean;
   entryPosition: EntryPosition;
   showAttackHint?: boolean;
@@ -372,6 +395,7 @@ const SceneActor = memo(function SceneActor({
   reducedMotion,
   animationsPaused,
   onPress,
+  onCombatActionPress,
   isEntering,
   entryPosition,
   showAttackHint = false,
@@ -394,6 +418,10 @@ const SceneActor = memo(function SceneActor({
       ref={actorRef}
       testID={`room-actor-${actor.kind}-${actor.id}`}
       onPress={event => {
+        if (actor.kind === "enemy" || actor.kind === "player") {
+          onCombatActionPress?.(actor.kind, actor.id, actor.position ?? "center");
+          return;
+        }
         if (actor.kind !== "item" && actor.kind !== "equipment") {
           onPress?.(actor);
           return;

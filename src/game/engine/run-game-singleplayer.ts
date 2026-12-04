@@ -835,7 +835,6 @@ export function useRunGame({
       canUseKey: inventoryItem === "key",
       direction,
       isThief: playerClass.id === "thief",
-      isCharged: chargedRef.current,
       map: dungeonMap,
       revealAdjacent: equipmentRef.current === "spyglass",
       roomId: currentRoomId,

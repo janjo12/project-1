@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Text, TextInput, View, useWindowDimensions, type StyleProp, type TextStyle, type ViewInstance } from "react-native";
 
 import { ClassBriefing } from "@/components/Common/ClassBriefing";
-import { Container, Row, StyledModal, StyledText, Title } from "@/components/Common/Displays";
+import { Container, StyledModal, StyledText, Title } from "@/components/Common/Displays";
 import { GameHeader } from "@/components/Common/GameHeader";
 import { PauseMenu } from "@/components/Common/PauseMenu";
 import { MicrogameOverlay } from "@/components/Common/MicrogameOverlay";
@@ -11,9 +11,10 @@ import { SetupScreen } from "@/components/Common/SetupScreen";
 import { animateSpriteFlight, measureViewCenter } from "@/components/Common/SpriteFlight";
 import { useThemeColors } from "@/components/Common/theme";
 import { NormalButton, PrimaryButton } from "@/components/Controls/ActionButton";
-import { ChargeControl, EquipmentControl, ItemControl } from "@/components/Controls/ActionMenu";
+import { EquipmentControl, ItemControl } from "@/components/Controls/ActionMenu";
 import { DungeonMap } from "@/components/Dungeon/DungeonMap";
 import { GameViewPanel } from "@/components/Dungeon/GameViewPanel";
+import { getCombatActionIconForClass, type CombatActionTarget } from "@/components/Dungeon/CombatActionPopover";
 import { EquipmentDetailsMenu, ItemDetailsMenu } from "@/components/Controls/InventoryDetailsMenu";
 import { ResourceBar, ResourceBarGroup } from "@/components/Player/PlayerHUD";
 import { getEquipmentStats } from "@/game/actions/items";
@@ -80,7 +81,6 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
     busy,
     connected,
     submitted,
-    charged,
     disconnected,
     player,
     map,
@@ -96,7 +96,6 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
     accept,
     cancelInvitation,
     leave,
-    toggleCharge,
     playerOptions,
     setPlayerOptions,
   } = useRunMultiplayerGame(settings);
@@ -119,7 +118,7 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
   const [combatTargetId, setCombatTargetId] = useState<string | null>(null);
   const previousPlayerHealth = useRef<number | null>(null);
   const pendingLocalAttack = useRef<{ targetId: string; health: number; turn: number } | null>(null);
-  const pendingAttack = useRef<string | null>(null);
+  const pendingAttack = useRef<{ target: string; charged: boolean } | null>(null);
   const pendingDefenseAction = useRef<PlayerAction | null>(null);
   const microgameMode = useRef<"attack" | "defense" | "practice">("practice");
   const itemTargetRef = useRef<ViewInstance>(null);
@@ -160,7 +159,7 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
     tick();
     const interval = setInterval(tick, 16);
     return () => clearInterval(interval);
-  }, [isRoomTimerRunning, state?.turn, roomTimerMaxMs, turnClockStore]);
+  }, [isRoomTimerRunning, state, roomTimerMaxMs, turnClockStore]);
   useEffect(() => {
     if (startAsHost && !hostStartedRef.current) {
       hostStartedRef.current = true;
@@ -187,7 +186,7 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
     const target = pendingAttack.current;
     pendingAttack.current = null;
     microgameMode.current = "practice";
-    if (target) submitAfterDefense({ type: "ATTACK", target, microgameScore: damageScore });
+    if (target) submitAfterDefense({ type: "ATTACK", target: target.target, charged: target.charged, microgameScore: damageScore });
   });
 
   useEffect(() => {
@@ -225,8 +224,8 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
       const direction = action.target as "north" | "east" | "south" | "west";
       const sourceRoom = getRoom(state.map, player.roomId);
       const keyUnlock = sourceRoom[direction] === "locked" && player.item === "key";
-      const chargedThiefUnlock = sourceRoom[direction] === "locked" && player.classId === "thief" && charged;
-      const destinationMap = keyUnlock || chargedThiefUnlock ? unlockDoor(state.map, player.roomId, direction) : state.map;
+      const thiefUnlock = sourceRoom[direction] === "locked" && player.classId === "thief";
+      const destinationMap = keyUnlock || thiefUnlock ? unlockDoor(state.map, player.roomId, direction) : state.map;
       destinationRoomId = getConnectedRoomId(destinationMap, player.roomId, direction) ?? player.roomId;
       // Entering a room is safe for this turn; enemies there only act after a
       // later action from that room. The server follows the same rule.
@@ -243,10 +242,10 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
         const damage = target.chases && player.item === "silver-bullet"
           ? target.currentHealth
           : resolveAttackDamage({
-            profile: getPlayerAttackDamage(target, action.charged ?? charged, player.classId) + (player.empoweredAttackBonus ?? 0),
+            profile: getPlayerAttackDamage(target, action.charged ?? false, player.classId) + (player.empoweredAttackBonus ?? 0),
             score: Math.max(0, action.microgameScore ?? 100),
             equipmentAttack: getEquipmentStats(player.equipment).attack,
-            charged: action.charged ?? charged,
+            charged: action.charged ?? false,
             difficulty: playerOptions.difficulty,
             target,
           });
@@ -273,37 +272,14 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
   }
 
   const gameViewActions = useRef<{
-    playerPress: () => void;
     doorwayPress: (position: "top" | "bottom" | "left" | "right") => void;
     actorPress: (actor: import("@/components/Dungeon/Room").RoomSceneActor, source?: import("@/components/Dungeon/Room").ScreenPoint) => void;
-  }>({ playerPress: () => undefined, doorwayPress: () => undefined, actorPress: () => undefined });
+    combatActionPress: (target: CombatActionTarget, charged: boolean) => void;
+  }>({ doorwayPress: () => undefined, actorPress: () => undefined, combatActionPress: () => undefined });
   gameViewActions.current = {
-    playerPress: () => {
-      supportEffectStore.trigger({ targetId: null, ...getSupportFeedback(player?.classId ?? "warrior") });
-      submitAfterDefense({ type: "SUPPORT", target: playerId });
-    },
     doorwayPress: position => submitAfterDefense({ type: "MOVE", target: getDirection(position) }),
     actorPress: async (actor, source) => {
-      if (!state || !player || (player.health <= 0 && actor.kind !== "enemy" && actor.kind !== "player")) return;
-      if (actor.kind === "player") {
-        supportEffectStore.trigger({ targetId: actor.id, ...getSupportFeedback(player.classId) });
-        submitAfterDefense({ type: "SUPPORT", target: actor.id });
-        return;
-      }
-      if (actor.kind === "enemy") {
-        const werewolfWithSilver = !!state.map.entities.monsters[actor.id]?.chases && player.item === "silver-bullet";
-        if (werewolfWithSilver) {
-          setCombatMessage("Silver Arrow worked! The Werewolf is defeated.");
-          submitAfterDefense({ type: "ATTACK", target: actor.id });
-        } else if (player.health > 0 && playerOptions.microgamesEnabled) {
-          pendingAttack.current = actor.id;
-          microgameMode.current = "attack";
-          microgame.start(getGameClass(player.classId).microgame, playerOptions.handedness, { difficulty: playerOptions.difficulty, level: state.level, easeLevel: getMicrogameEaseLevel(player.classId, player.focusBoost) });
-        } else {
-          submitAfterDefense({ type: "ATTACK", target: actor.id });
-        }
-        return;
-      }
+      if (!state || !player || player.health <= 0) return;
       const actionType = actor.kind === "equipment" ? "PICKUP_EQUIPMENT" : actor.kind === "item" ? "PICKUP" : "DESCEND";
       if (actor.kind === "item" || actor.kind === "equipment") {
         const isEquipment = actor.kind === "equipment";
@@ -315,10 +291,29 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
       }
       submitAfterDefense({ type: actionType, target: actor.id });
     },
+    combatActionPress: (target, isCharged) => {
+      if (!state || !player) return;
+      if (target.kind === "player") {
+        const targetId = target.id ?? playerId;
+        supportEffectStore.trigger({ targetId: target.id, ...getSupportFeedback(player.classId) });
+        submitAfterDefense({ type: "SUPPORT", target: targetId, charged: isCharged });
+        return;
+      }
+      const targetMonster = state.map.entities.monsters[target.id ?? ""];
+      const werewolfWithSilver = !!targetMonster?.chases && player.item === "silver-bullet";
+      if (werewolfWithSilver) {
+        setCombatMessage("Silver Arrow worked! The Werewolf is defeated.");
+        submitAfterDefense({ type: "ATTACK", target: target.id ?? "", charged: isCharged });
+      } else if (player.health > 0 && playerOptions.microgamesEnabled) {
+        pendingAttack.current = { target: target.id ?? "", charged: isCharged };
+        microgameMode.current = "attack";
+        microgame.start(getGameClass(player.classId).microgame, playerOptions.handedness, { difficulty: playerOptions.difficulty, level: state.level, easeLevel: getMicrogameEaseLevel(player.classId, player.focusBoost) });
+      } else submitAfterDefense({ type: "ATTACK", target: target.id ?? "", charged: isCharged });
+    },
   };
-  const onGamePlayerPress = useCallback(() => gameViewActions.current.playerPress(), []);
   const onGameDoorwayPress = useCallback((position: "top" | "bottom" | "left" | "right") => gameViewActions.current.doorwayPress(position), []);
   const onGameActorPress = useCallback((actor: import("@/components/Dungeon/Room").RoomSceneActor, source?: import("@/components/Dungeon/Room").ScreenPoint) => gameViewActions.current.actorPress(actor, source), []);
+  const onGameCombatActionPress = useCallback((target: CombatActionTarget, isCharged: boolean) => gameViewActions.current.combatActionPress(target, isCharged), []);
 
   return (
     <ScreenShell compact={!!state} health={player?.health ?? null} damageDealtKey={damageDealtKey} reducedMotion={playerOptions.reducedMotion}>
@@ -476,31 +471,10 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
             </View>
           ) : null}
 
-          <Row style={{ height: 80, flexShrink: 0, gap: 6 }}>
-            {playerOptions.handedness === "left" ? (
-              <>
-                <ChargeControl
-                  charged={charged}
-                  chargeCost={getEquipmentStats(player.equipment).chargeCost}
-                  disabled={state.ended || player.health <= 0 || submitted === state.turn || player.energy < getEquipmentStats(player.equipment).chargeCost}
-                  onPress={toggleCharge}
-                />
-                <ItemControl targetRef={itemTargetRef} itemLabel={snapshot.inventoryItemLabel} itemSprite={snapshot.inventoryItemSprite} onPress={() => setItemDetailsOpen(true)} />
-                <EquipmentControl targetRef={equipmentTargetRef} label={snapshot.equipmentLabel} sprite={snapshot.equipmentSprite} disabled={submitted === state.turn || player.health <= 0 || state.ended} onPress={() => setEquipmentDetailsOpen(true)} />
-              </>
-            ) : (
-              <>
-                <EquipmentControl targetRef={equipmentTargetRef} label={snapshot.equipmentLabel} sprite={snapshot.equipmentSprite} disabled={submitted === state.turn || player.health <= 0 || state.ended} onPress={() => setEquipmentDetailsOpen(true)} />
-                <ItemControl targetRef={itemTargetRef} itemLabel={snapshot.inventoryItemLabel} itemSprite={snapshot.inventoryItemSprite} onPress={() => setItemDetailsOpen(true)} />
-                <ChargeControl
-                  charged={charged}
-                  chargeCost={getEquipmentStats(player.equipment).chargeCost}
-                  disabled={state.ended || player.health <= 0 || submitted === state.turn || player.energy < getEquipmentStats(player.equipment).chargeCost}
-                  onPress={toggleCharge}
-                />
-              </>
-            )}
-          </Row>
+          <View style={{ width: "100%", height: 80, flexShrink: 0, flexDirection: "row", gap: 6 }}>
+            <ItemControl targetRef={itemTargetRef} handedness={playerOptions.handedness} itemLabel={snapshot.inventoryItemLabel} itemSprite={snapshot.inventoryItemSprite} onPress={() => setItemDetailsOpen(true)} showUseNow={snapshot.showUseItemNow} useNowDisabled={!snapshot.canUseItemNow || submitted === state.turn || player.health <= 0 || state.ended} onUseNow={() => { submitAfterDefense({ type: "USE_ITEM" }); setItemDetailsOpen(false); }} />
+            <EquipmentControl targetRef={equipmentTargetRef} handedness={playerOptions.handedness} label={snapshot.equipmentLabel} sprite={snapshot.equipmentSprite} disabled={submitted === state.turn || player.health <= 0 || state.ended} dropDisabled={submitted === state.turn || player.health <= 0 || state.ended} onPress={() => setEquipmentDetailsOpen(true)} onDrop={() => { submitAfterDefense({ type: "DROP_EQUIPMENT" }); setEquipmentDetailsOpen(false); }} />
+          </View>
 
           <ResourceBarGroup
             compact={compactLayout}
@@ -545,12 +519,14 @@ function Multiplayer({ settings, onSettingsChange, onLeave, onHostSelect, onOpti
             canPassBlockedDoorways={player.health <= 0}
             roomDoorways={snapshot.roomDoorways}
             roomSceneActors={roomActors}
-            showStairsObjective={player.health <= 0}
+            isMultiplayerGhost={player.health <= 0}
             hardTurnCounter={player.health <= 0 || playerOptions.difficulty === "easy" ? null : state.turnsLeft}
             supportEffectStore={supportEffectStore}
-            onPlayerPress={onGamePlayerPress}
+            canChargeActions={player.health > 0 && player.energy >= getEquipmentStats(player.equipment).chargeCost && submitted !== state.turn && !state.ended}
+            supportIcon={getCombatActionIconForClass(player.classId)}
             onDoorwayPress={onGameDoorwayPress}
             onActorPress={onGameActorPress}
+            onCombatActionPress={onGameCombatActionPress}
           />
           <MicrogameOverlay
             visible={microgame.active}
