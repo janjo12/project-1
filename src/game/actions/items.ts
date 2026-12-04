@@ -47,7 +47,7 @@ export function getInventoryItemActivationDescription(itemId: ItemId | null) {
     "energy-meal": `When spending Energy would bring it to zero, restores ${recoveryPercent}% of your maximum Energy.`,
     "health-potion": `When damage would bring your Health to zero, restores ${recoveryPercent}% of your maximum Health.`,
     key: "Unlocks the door when you try to move through a locked doorway.",
-    "silver-bullet": "Instantly kills a werewolf when you attack it, replacing your normal attack.",
+    "silver-bullet": "When you attack a werewolf, the silver bullet instantly kills it in place of your normal attack.",
   };
   return itemId ? descriptions[itemId] ?? "Activates automatically when needed." : null;
 }
